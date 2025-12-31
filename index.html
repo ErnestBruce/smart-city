@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Smart City Network Simulation</title>
+<style>
+  body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #f5f7fa;
+    display: flex;
+    flex-direction: row;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #controls {
+    width: 300px;
+    background: #ffffff;
+    border-right: 2px solid #ccc;
+    padding: 15px;
+    overflow-y: auto;
+  }
+  #simulation {
+    flex: 1;
+    position: relative;
+  }
+  canvas {
+    background: #eaf2f8;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  h2 {
+    text-align: center;
+  }
+  label {
+    display: block;
+    margin-top: 10px;
+    font-weight: bold;
+  }
+  input[type=range] {
+    width: 100%;
+  }
+  #log {
+    border: 1px solid #ccc;
+    background: #f8f8f8;
+    height: 150px;
+    overflow-y: auto;
+    margin-top: 10px;
+    font-size: 12px;
+    padding: 5px;
+  }
+  button {
+    margin-top: 10px;
+    width: 100%;
+    padding: 8px;
+    font-size: 14px;
+    background: #007bff;
+    color: white;
+    border: none;
+    border-radius: 4px;
+  }
+  button:hover {
+    background: #0056b3;
+  }
+</style>
+</head>
+<body>
+  <div id="controls">
+    <h2>E&A (ERNEST & ALEX) Smart City</h2>
+    <label>Bandwidth (Mbps)</label>
+    <input type="range" id="bandwidth" min="10" max="1000" value="300" />
+    <label>Cloud Latency (ms)</label>
+    <input type="range" id="latency" min="20" max="200" value="80" />
+    <label>SDN Aggressiveness</label>
+    <input type="range" id="sdn" min="0" max="1" step="0.1" value="0.5" />
+    <button id="start">Start</button>
+    <button id="pause">Pause</button>
+    <button id="reset">Reset</button>
+    <div id="stats"></div>
+    <div id="log"></div>
+  </div>
+  <div id="simulation">
+    <canvas id="cityCanvas"></canvas>
+  </div>
+
+  <script>
+  const canvas = document.getElementById('cityCanvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = window.innerWidth - 300;
+  canvas.height = window.innerHeight;
+
+  let running = false;
+  let controlPulses = [];
+
+  const devices = [];
+  const towers = [];
+  const edges = [];
+  const packets = [];
+
+  const NUM_DEVICES = 25;
+  const NUM_TOWERS = 5;
+  const NUM_EDGES = 3;
+
+  const cloud = {x: canvas.width - 150, y: canvas.height / 2, radius: 80};
+  const sdn = {x: 100, y: 100, radius: 20};
+
+  const logDiv = document.getElementById('log');
+  const statsDiv = document.getElementById('stats');
+
+  function log(msg) {
+    const time = new Date().toLocaleTimeString();
+    logDiv.innerHTML = `[${time}] ${msg}<br>` + logDiv.innerHTML;
+  }
+
+  function setup() {
+    devices.length = 0;
+    towers.length = 0;
+    edges.length = 0;
+    packets.length = 0;
+    controlPulses.length = 0;
+    for (let i = 0; i < NUM_DEVICES; i++) {
+      devices.push({x: Math.random() * canvas.width, y: Math.random() * canvas.height});
+    }
+    for (let i = 0; i < NUM_TOWERS; i++) {
+      towers.push({x: Math.random() * canvas.width, y: Math.random() * canvas.height});
+    }
+    for (let i = 0; i < NUM_EDGES; i++) {
+      edges.push({x: Math.random() * (canvas.width - 300) + 150, y: Math.random() * (canvas.height - 150) + 75});
+    }
+  }
+
+  function drawCloud() {
+    ctx.beginPath();
+    ctx.fillStyle = 'lightblue';
+    ctx.arc(cloud.x, cloud.y, cloud.radius, Math.PI * 0.5, Math.PI * 1.5);
+    ctx.arc(cloud.x + 60, cloud.y - 80, cloud.radius, Math.PI * 1, Math.PI * 1.85);
+    ctx.arc(cloud.x + 130, cloud.y, cloud.radius, Math.PI * 1.37, Math.PI * 1.91);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'black';
+    ctx.fillText('Cloud Server', cloud.x + 20, cloud.y + 10);
+  }
+
+  function drawSDN() {
+    ctx.beginPath();
+    ctx.fillStyle = 'purple';
+    ctx.arc(sdn.x, sdn.y, sdn.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'white';
+    ctx.fillText('SDN', sdn.x - 10, sdn.y + 4);
+  }
+
+  function drawTowers() {
+    towers.forEach((t, i) => {
+      ctx.beginPath();
+      ctx.fillStyle = 'red';
+      ctx.arc(t.x, t.y, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'black';
+      ctx.fillText('5G Tower ' + (i+1), t.x - 20, t.y - 12);
+    });
+  }
+
+  function drawEdges() {
+    edges.forEach((e, i) => {
+      ctx.fillStyle = 'blue';
+      ctx.fillRect(e.x - 8, e.y - 8, 16, 16);
+      ctx.strokeStyle = 'black';
+      ctx.strokeRect(e.x - 8, e.y - 8, 16, 16);
+      ctx.fillStyle = 'black';
+      ctx.fillText('Edge ' + (i+1), e.x - 20, e.y - 12);
+    });
+  }
+
+  function drawDevices() {
+    devices.forEach((d) => {
+      ctx.beginPath();
+      ctx.fillStyle = 'green';
+      ctx.arc(d.x, d.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function nearestTower(device) {
+    let min = Infinity, target = null;
+    towers.forEach(t => {
+      const dist = Math.hypot(device.x - t.x, device.y - t.y);
+      if (dist < min) { min = dist; target = t; }
+    });
+    return target;
+  }
+
+  function nearestEdge(tower) {
+    let min = Infinity, target = null;
+    edges.forEach(e => {
+      const dist = Math.hypot(tower.x - e.x, tower.y - e.y);
+      if (dist < min) { min = dist; target = e; }
+    });
+    return target;
+  }
+
+  function spawnPackets() {
+    const sdnPower = +document.getElementById('sdn').value;
+    for (let i = 0; i < devices.length; i++) {
+      if (Math.random() < 0.05) {
+        const d = devices[i];
+        const tower = nearestTower(d);
+        const edge = nearestEdge(tower);
+        const toEdge = Math.random() < sdnPower;
+        const target = toEdge ? edge : cloud;
+        packets.push({x: d.x, y: d.y, sx: d.x, sy: d.y, tx: tower.x, ty: tower.y, stage: 0, color: toEdge ? 'blue' : 'lightblue', edge: toEdge, next: target});
+      }
+    }
+  }
+
+  function updatePackets() {
+    const speed = 3;
+    for (let i = packets.length - 1; i >= 0; i--) {
+      const p = packets[i];
+      const dx = p.tx - p.x;
+      const dy = p.ty - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < speed) {
+        if (p.stage === 0) {
+          p.stage = 1;
+          p.sx = p.tx;
+          p.sy = p.ty;
+          p.tx = p.next.x;
+          p.ty = p.next.y;
+        } else {
+          log(`Packet reached ${p.edge ? 'Edge Server' : 'Cloud'} successfully.`);
+          packets.splice(i, 1);
+        }
+      } else {
+        p.x += (dx / dist) * speed;
+        p.y += (dy / dist) * speed;
+      }
+    }
+  }
+
+  function drawPackets() {
+    packets.forEach(p => {
+      ctx.beginPath();
+      ctx.fillStyle = p.color;
+      ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function spawnControlPulses() {
+    const sdnPower = +document.getElementById('sdn').value;
+    if (Math.random() < 0.1) {
+      let target = Math.random() < 0.5 ? towers[Math.floor(Math.random() * towers.length)] : edges[Math.floor(Math.random() * edges.length)];
+      controlPulses.push({x: sdn.x, y: sdn.y, tx: target.x, ty: target.y, radius: 5, opacity: 1});
+      log(`SDN Controller sent control signal to optimize routing towards ${target.x < cloud.x ? 'Edge' : 'Cloud'} node.`);
+    }
+  }
+
+  function updateControlPulses() {
+    for (let i = controlPulses.length - 1; i >= 0; i--) {
+      const p = controlPulses[i];
+      const dx = p.tx - p.x;
+      const dy = p.ty - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 5) {
+        controlPulses.splice(i, 1);
+      } else {
+        p.x += dx / dist * 5;
+        p.y += dy / dist * 5;
+        p.opacity -= 0.01;
+        if (p.opacity <= 0) controlPulses.splice(i, 1);
+      }
+    }
+  }
+
+  function drawControlPulses() {
+    controlPulses.forEach(p => {
+      ctx.beginPath();
+      ctx.globalAlpha = p.opacity;
+      ctx.strokeStyle = 'purple';
+      ctx.lineWidth = 2;
+      ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  function drawSDNConnections() {
+    const sdnPower = +document.getElementById('sdn').value;
+    ctx.globalAlpha = sdnPower * 0.8;
+    ctx.strokeStyle = 'blue';
+    towers.forEach(t => {
+      ctx.beginPath();
+      ctx.moveTo(sdn.x, sdn.y);
+      ctx.lineTo(t.x, t.y);
+      ctx.stroke();
+    });
+    edges.forEach(e => {
+      ctx.beginPath();
+      ctx.moveTo(sdn.x, sdn.y);
+      ctx.lineTo(e.x, e.y);
+      ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function animate() {
+    if (!running) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    drawCloud();
+    drawSDNConnections();
+    drawSDN();
+    drawTowers();
+    drawEdges();
+    drawDevices();
+
+    spawnPackets();
+    updatePackets();
+    drawPackets();
+
+    spawnControlPulses();
+    updateControlPulses();
+    drawControlPulses();
+
+    const bandwidth = +document.getElementById('bandwidth').value;
+    const latency = +document.getElementById('latency').value;
+    const sdnPower = +document.getElementById('sdn').value;
+    statsDiv.innerHTML = `<b>Bandwidth:</b> ${bandwidth} Mbps<br><b>Cloud Latency:</b> ${latency} ms<br><b>SDN Aggressiveness:</b> ${sdnPower}`;
+
+    requestAnimationFrame(animate);
+  }
+
+  document.getElementById('start').onclick = () => { running = true; animate(); };
+  document.getElementById('pause').onclick = () => { running = false; };
+  document.getElementById('reset').onclick = () => { setup(); log('Simulation reset.'); };
+
+  setup();
+  drawCloud();
+  drawSDN();
+  drawTowers();
+  drawEdges();
+  drawDevices();
+  log('Simulation ready. Click Start to begin.');
+  </script>
+</body>
+</html>
